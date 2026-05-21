@@ -12,6 +12,7 @@ CREATE OR REPLACE FORCE EDITIONABLE VIEW "IICU"."EMEI001V" ("WD_DEPT_CD", "TOL_W
  * - 2026.05.15 YWMC 격리실 구분코드 추가
  * - 2026.05.15 YWMC 병원구분 추가
  * - 2026.05.20 YJR 입원접수기본 테이블에 존재하는 병실/병상과 일치하는 환자만 USE_WD_CNT에 포함
+ * - 2026.05.21 테스트 추가
  * ======================================================
  */
        A.WD_DEPT_CD                                  WD_DEPT_CD       --01. 환자실병동부서코드'
