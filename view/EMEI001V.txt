@@ -1,0 +1,222 @@
+-- IICU.EMEI001V source
+
+CREATE OR REPLACE FORCE EDITIONABLE VIEW "IICU"."EMEI001V" ("WD_DEPT_CD", "TOL_WD_CNT", "USE_WD_CNT", "EMPT_WD_CNT", "ISLT_TOL_WD_CNT", "ISLT_USE_WD_CNT", "ISLT_EMPT_WD_CNT", "IN_WD_CNT", "OUT_WD_CNT", "OP_CNT") AS 
+  SELECT
+/*
+ * ======================================================
+ * 뷰테이블명:
+ * 생성일자:
+ * 수정이력:
+ * - 2026-04-28 KGD ACPPERMM 병실에 정보는 다 사용한다고 함 N0000540 확인 후 적용하면 될듯
+ * - 2026.05.15 YWMC 총병상수 BED_CNT로 변경
+ * - 2026.05.15 YWMC 격리실 구분코드 추가
+ * - 2026.05.15 YWMC 병원구분 추가
+ * - 2026.05.20 YJR 입원접수기본 테이블에 존재하는 병실/병상과 일치하는 환자만 USE_WD_CNT에 포함
+ * ======================================================
+ */
+       A.WD_DEPT_CD                                  WD_DEPT_CD       --01. 환자실병동부서코드'
+     , SUM(A.TOL_WD_CNT)                             TOL_WD_CNT       --02. 각 중환자실 병상 수(전체)'
+     , SUM(A.USE_WD_CNT)                             USE_WD_CNT       --03. 사용 병상 수
+     , SUM(A.TOL_WD_CNT - A.USE_WD_CNT)              EMPT_WD_CNT      --04. 공 병상 수
+     , SUM(A.ISLT_TOL_WD_CNT)                        ISLT_TOL_WD_CNT  --05. 중환자실 내 격리 병상 수(전체)
+     , SUM(A.ISLT_USE_WD_CNT)                        ISLT_USE_WD_CNT  --06. 중환자실 내 격리 병상 중 사용 병상 수
+     , SUM(A.ISLT_TOL_WD_CNT - A.ISLT_USE_WD_CNT)    ISLT_EMPT_WD_CNT --07. 중환자실 내 격리 병상 중 공 병상 수
+     , SUM(A.IN_WD_CNT)                              IN_WD_CNT        --08. 입실예정 환자 수
+     , SUM(A.OUT_WD_CNT)                             OUT_WD_CNT       --09. 퇴실예정 환자 수
+     , SUM(A.OP_CNT)                                 OP_CNT           --10. 수술 수
+  FROM ( SELECT A.WD_DEPT_CD                         WD_DEPT_CD       --01. 환자실병동부서코드'
+--              , COUNT(A.WD_DEPT_CD)                  TOL_WD_CNT       --02. 각 중환자실 병상 수(전체)'
+              , SUM(A.BED_CNT)                  TOL_WD_CNT       --02. 각 중환자실 병상 수(전체)'--2026.05.15 YWMC 총병상수 BED_CNT로 변경
+--              , ( SELECT COUNT(*)
+--                    FROM ACPPRAAM -- 입원접수기본
+--                   WHERE CLCTN_WD_DEPT_CD = A.WD_DEPT_CD
+--                     AND SIHS_YN = 'Y'
+--                     AND APCN_YN = 'N'
+--                     AND TDS_DTM IS NULL   /* 가퇴원환자 제외 */
+--                 )                                   USE_WD_CNT       --03. 사용 병상 수
+              , ( SELECT COUNT(DISTINCT P.CLCTN_PRM_NO || '-' || P.CLCTN_BED_NO)
+                    FROM ACPPRAAM P
+                   WHERE P.CLCTN_WD_DEPT_CD = A.WD_DEPT_CD
+                     AND P.HSP_TP_CD        = A.HSP_TP_CD
+                     AND P.SIHS_YN          = 'Y'
+                     AND P.APCN_YN          = 'N'
+                     AND P.TDS_DTM IS NULL
+                     AND EXISTS (
+                           SELECT 1
+                             FROM ACPPERMM M  -- 입원접수기본
+                            WHERE M.WD_DEPT_CD = P.CLCTN_WD_DEPT_CD
+                              AND M.PRM_NO     = P.CLCTN_PRM_NO
+                              AND M.BED_NO     = P.CLCTN_BED_NO
+                              AND M.HSP_TP_CD  = P.HSP_TP_CD
+                              AND M.APY_END_DT = TO_DATE('9999-12-31', 'YYYY-MM-DD')
+                     )
+                ) USE_WD_CNT                                          --03. 사용 병상 수 -- 2026.05.20 YJR 입원접수기본 테이블에 존재하는 병실/병상과 일치하는 환자만 USE_WD_CNT에 포함
+              , 0                                    EMPT_WD_CNT      --04. 공 병상 수
+              , ( SELECT SUM(B.BED_CNT)--2026.05.15 YWMC 총병상수 BED_CNT로 변경 
+                                    --COUNT(*)
+                    FROM ACPPERMM B  -- 병실기본
+                   WHERE B.WD_DEPT_CD = A.WD_DEPT_CD                                        
+                     AND B.APY_END_DT = TO_DATE('9999-12-31', 'YYYY-MM-DD')
+                                          AND B.HSP_TP_CD = A.HSP_TP_CD                              --2026.05.15 YWMC 병원구분 추가
+                                          AND B.PRM_TP_CD IN ('15','16' ,'20','21','22','53','54')   --2026.05.15 YWMC 격리실 구분코드 추가
+--                     AND B.PRM_NO = '00'               
+
+-- 2025-07-31 장인수 테스트를 위해 공통코드 조회 조건 주석처리 
+--                     AND B.PRM_NO = (SELECT DECODE(DTRL1_NM, 'Y', '00', B.PRM_NO)
+--                                       FROM CCCCCSTE
+--                                      WHERE COMN_GRP_CD = 'N0000540'
+--                                        AND COMN_CD = B.WD_DEPT_CD
+--                                        AND USE_YN      = 'Y')
+                     --2026//--AND B.CIPT_ISLT_PSB_YN = 'Y'
+                 )                                   ISLT_TOL_WD_CNT  --05. 중환자실 내 격리 병상 수(전체)'
+              , 0                                    ISLT_USE_WD_CNT  --06. 중환자실 내 격리 병상 중 사용 병상 수
+              , 0                                    ISLT_EMPT_WD_CNT --07. 중환자실 내 격리 병상 중 공 병상 수
+              , 0                                    IN_WD_CNT        --08. 입실예정 환자 수
+              , 0                                    OUT_WD_CNT       --09. 퇴실예정 환자 수
+              , 0                                    OP_CNT           --10. 수술 수
+           FROM ACPPERMM A -- 병실기본
+--          WHERE A.WD_DEPT_CD IN ('SICU', 'MICU', 'CICU', 'NCU', 'NICU', 'NICU2', 'EICU', 'EICU2')
+--            AND A.APY_END_DT = TO_DATE('99991231', 'YYYY-MM-DD')
+          WHERE 1 = 1
+--            2026.04.28 김금덕 ACPPERMM 병실에 정보는 다 사용한다고 함
+--            AND (A.WD_DEPT_CD, A.PRM_NO)
+--                             IN (SELECT COMN_CD, DECODE(DTRL1_NM, 'Y', '00', A.PRM_NO)
+--                                   FROM CCCCCSTE
+--                                  WHERE COMN_GRP_CD = 'N0000540'
+--                                    AND HSP_TP_CD   = A.HSP_TP_CD
+--                                    AND USE_YN      = 'Y')
+--            AND A.PRM_NO = '00'
+            AND A.HSP_TP_CD = '01'                                     --2026.05.15 YWMC 병원구분 추가
+            AND A.APY_END_DT = TO_DATE('9999-12-31', 'YYYY-MM-DD')
+          GROUP BY A.WD_DEPT_CD, A.HSP_TP_CD
+
+          UNION ALL
+
+         SELECT A.CLCTN_WD_DEPT_CD                   WD_DEPT_CD       -- 01. 중환자실병동부서코드
+              , 0                                    TOL_WD_CNT       -- 02. 각 중환자실 병상 수(전체)
+              , 0                                    USE_WD_CNT       -- 03. 사용 병상 수
+              , 0                                    EMPT_WD_CNT      -- 04. 공 병상 수
+              , 0                                    ISLT_TOL_WD_CNT  -- 05. 중환자실 내 격리 병상 수(전체)
+              , 0 --2026//--SUM(CASE WHEN B.CIPT_ISLT_PSB_YN = 'Y' THEN 1 ELSE 0 END) ISLT_USE_WD_CNT  -- 06. 중환자실 내 격리 병상 중 사용 병상 수
+              , 0                                    ISLT_EMPT_WD_CNT -- 07. 중환자실 내 격리 병상 중 공 병상 수
+              , (
+                    SELECT NVL(SUM(CASE WHEN T1.WD_DEPT_CD <> P1.CLCTN_WD_DEPT_CD AND /* 전동일자 기준으로 당일로만 체크 */  T1.APY_STR_DT = TO_DATE(TO_CHAR(SYSDATE, 'YYYY-MM-DD'), 'YYYY-MM-DD') THEN 1 ELSE 0 END), 0)  CNT
+            FROM ACPPETSH T1 -- 전과전등선택의변경이력
+               , ACPPRAAM P1 -- 입원접수기본
+           WHERE T1.PT_NO          = P1.PT_NO
+             AND T1.RPY_PACT_ID    = P1.PACT_ID
+             AND T1.HSP_TP_CD      = P1.HSP_TP_CD
+             AND T1.WD_DEPT_CD     = A.CLCTN_WD_DEPT_CD
+--             AND SYSDATE BETWEEN T1.APY_STR_DT AND T1.APY_END_DTM
+--             AND NVL(PACT_YN, 'N') = 'N'
+--             AND T1.HSP_TP_CD      = A.HSP_TP_CD
+             AND (T1.RPY_PACT_ID, T1.APY_END_DTM) IN (
+                                                       SELECT /*+ INDEX(ACPPETSH T2_SI01) */
+                                                              T2.RPY_PACT_ID, MAX(T2.APY_END_DTM)
+                                                    FROM ACPPETSH T2 -- 전과전등선택의변경이력
+                                                        WHERE T2.PT_NO             = T1.PT_NO
+--                                                          AND T2.WD_DEPT_CD        = T1.WD_DEPT_CD /* 부서조건 주석처리 */
+                                                          AND T2.RPY_PACT_ID       = T1.RPY_PACT_ID
+--                                                          AND SYSDATE BETWEEN T2.APY_STR_DT AND T2.APY_END_DTM
+--                                                          AND NVL(T2.PACT_YN, 'N') = 'N'
+                                                          AND T2.HSP_TP_CD         = T1.HSP_TP_CD
+                                                                    AND T2.FMR_WD_DEPT_CD   <> T2.WD_DEPT_CD /* 이전병동과 신청병동이 다른 경우에만 조회 */
+                                                        GROUP BY T2.RPY_PACT_ID
+                                                      )
+             AND P1.SIHS_YN    = 'Y'
+             AND P1.APCN_YN    = 'N'
+             AND P1.APCN_DTM   IS NULL
+                )                                    IN_WD_CNT        --08. 입실예정 환자 수
+              , (
+                    SELECT NVL(SUM(CASE WHEN T1.WD_DEPT_CD <> P1.CLCTN_WD_DEPT_CD AND /* 전동일자 기준으로 당일로만 체크 */ T1.APY_STR_DT = TO_DATE(TO_CHAR(SYSDATE, 'YYYY-MM-DD'), 'YYYY-MM-DD') THEN 1 ELSE 0 END), 0)  CNT
+            FROM ACPPETSH T1 -- 전과전등선택의변경이력
+               , ACPPRAAM P1 -- 입원접수기본
+           WHERE T1.PT_NO          = P1.PT_NO
+             AND T1.RPY_PACT_ID    = P1.PACT_ID
+             AND T1.HSP_TP_CD      = P1.HSP_TP_CD
+             AND T1.FMR_WD_DEPT_CD = A.CLCTN_WD_DEPT_CD
+--             AND SYSDATE BETWEEN T1.APY_STR_DT AND T1.APY_END_DTM
+--             AND NVL(PACT_YN, 'N') = 'N'
+--             AND T1.HSP_TP_CD      = A.HSP_TP_CD
+             AND (T1.RPY_PACT_ID, T1.APY_END_DTM) IN (
+                                                       SELECT /*+ INDEX(ACPPETSH ACPPETSH_SI01) */
+                                                              T2.RPY_PACT_ID, MAX(T2.APY_END_DTM)
+                                                    FROM ACPPETSH T2 -- 전과전등선택의변경이력
+                                                        WHERE T2.PT_NO             = T1.PT_NO
+--                                                          AND T2.WD_DEPT_CD        = T1.WD_DEPT_CD /* 부서조건 주석처리 */
+                                                          AND T2.RPY_PACT_ID       = T1.RPY_PACT_ID
+--                                                          AND SYSDATE BETWEEN T2.APY_STR_DT AND T2.APY_END_DTM
+--                                                          AND NVL(T2.PACT_YN, 'N') = 'N'
+                                                          AND T2.HSP_TP_CD         = T1.HSP_TP_CD
+                                                                    AND T2.FMR_WD_DEPT_CD   <> T2.WD_DEPT_CD /* 이전병동과 신청병동이 다른 경우에만 조회 */
+                                                        GROUP BY T2.RPY_PACT_ID
+                                                      )
+             AND P1.SIHS_YN     = 'Y'
+             AND P1.APCN_YN     = 'N'
+             AND P1.APCN_DTM    IS NULL
+             AND P1.TDS_DTM IS NULL   /* 가퇴원환자 제외 */
+                )                                    OUT_WD_CNT       --09. 퇴실예정 환자 수
+              , (
+                    SELECT COUNT(T1.PT_NO)
+                      FROM ACPPRAAM P1 -- 입원접수기본
+                         , MOOOPPAM T1 -- 수술예정기본
+                     WHERE 1=1
+                       AND P1.PT_NO                   = T1.PT_NO
+             AND P1.PACT_ID                 = T1.PACT_ID
+             AND P1.HSP_TP_CD               = T1.HSP_TP_CD
+             AND P1.CLCTN_WD_DEPT_CD        = A.CLCTN_WD_DEPT_CD
+             AND P1.SIHS_YN                 = 'Y'
+             AND P1.APCN_YN                 = 'N'
+             AND P1.APCN_DTM                IS NULL
+                       AND NVL(T1.OP_DEL_YN, 'N')     = 'N'
+                       AND T1.OP_DTMN_YN              = 'Y'--수술확정여부
+                       AND T1.OP_CNCL_DTMN_YN         = 'N'
+                       AND EXISTS (SELECT 'Y'
+                                     FROM MOOOPPAM T2 -- 수술예정기본
+                                        , MRNNROAD P2 -- 수술간호기록정보
+                                    WHERE T2.OP_EXPT_REG_ID = T1.OP_EXPT_REG_ID
+                                      AND T2.OP_EXPT_REG_ID = P2.OP_EXPT_REG_ID
+                                      AND P2.USE_YN = 'Y'
+                                      AND P2.LST_YN = 'Y'
+                                      AND EXISTS(SELECT '1'
+                                                   FROM MRNNROTE T3 -- 수술간호기록시간상세
+                                                  WHERE T3.OP_EXPT_REG_ID = T2.OP_EXPT_REG_ID
+                                                    AND TO_DATE(TO_CHAR(T3.ITEM_CB_OP_DTM, 'YYYY-MM-DD'), 'YYYY-MM-DD') = TO_DATE(TO_CHAR(SYSDATE, 'YYYY-MM-DD'), 'YYYY-MM-DD')  -- 입실일자 기준으로 당일로만 체크
+                                                    AND T3.OP_NREC_TM_TP_CD = '01'
+                                                    AND T3.WRT_SEQ = P2.WRT_SEQ) --입실시간이 있는 환자
+                                     AND NOT EXISTS(SELECT '1'
+                                                      FROM MRNNROTE T3 -- 수술간호기록시간상세
+                                                     WHERE T3.OP_EXPT_REG_ID = T2.OP_EXPT_REG_ID
+                                                       AND T3.OP_NREC_TM_TP_CD = '08'
+                                                       AND T3.WRT_SEQ = P2.WRT_SEQ) --퇴실시간 없는 환자
+                                    )
+                )                                    OP_CNT           --10. 수술 수
+           FROM ACPPRAAM A -- 입원접수기본
+              , ACPPERMM B -- 병실기본
+--          WHERE B.WD_DEPT_CD IN (SELECT COMN_CD
+--                                   FROM CCCCCSTE
+--                                  WHERE COMN_GRP_CD = 'N0000540'
+--                                    AND HSP_TP_CD   = A.HSP_TP_CD
+--                                    AND USE_YN      = 'Y')
+--            AND B.PRM_NO = '00'
+--          WHERE (B.WD_DEPT_CD, B.PRM_NO)    -- 2025-07-31 장인수 테스트를 위해 공통코드 조회 조건 주석처리   
+--                             IN (SELECT COMN_CD, DECODE(DTRL1_NM, 'Y', '00', A.PRM_NO)
+--                                   FROM CCCCCSTE
+--                                  WHERE COMN_GRP_CD = 'N0000540'
+--                                    AND HSP_TP_CD   = A.HSP_TP_CD
+--                                    AND USE_YN      = 'Y')   
+           WHERE 1=1 
+            AND B.APY_END_DT = TO_DATE('9999-12-31', 'YYYY-MM-DD')
+            AND A.SIHS_YN = 'Y'
+            AND A.APCN_YN = 'N'
+            AND A.TDS_DTM IS NULL   /* 가퇴원환자 제외 */
+            AND A.CLCTN_WD_DEPT_CD = B.WD_DEPT_CD
+            AND A.CLCTN_PRM_NO = B.PRM_NO
+            AND A.CLCTN_BED_NO = B.BED_NO
+
+          GROUP BY A.CLCTN_WD_DEPT_CD
+        ) A
+ GROUP BY
+       A.WD_DEPT_CD
+ ORDER BY
+       A.WD_DEPT_CD;
